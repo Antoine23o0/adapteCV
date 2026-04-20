@@ -2,97 +2,63 @@ import { useState, useRef } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import styles from './App.module.css'
 
-// Worker PDF.js — servi depuis node_modules via Vite
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.mjs',
   import.meta.url,
 ).toString()
 
-const MODES = [
-  { id: 'full',    label: 'CV complet adapté',               badge: 'CV adapté' },
-  { id: 'summary', label: 'Résumé / accroche personnalisée', badge: 'Accroche' },
-  { id: 'skills',  label: 'Compétences clés',                badge: 'Compétences' },
-  { id: 'cover',   label: 'Lettre de motivation',            badge: 'Lettre' },
-]
-
-const PROMPTS = {
-  full: `Tu es un expert ATS (Applicant Tracking System) et consultant en recrutement senior.
-
-Ta mission : produire un CV reformulé, optimisé ATS, qui maximise le score de matching avec l'offre fournie.
-
-RÈGLES STRICTES À SUIVRE :
-1. MOTS-CLÉS ATS : Intègre dans le CV les termes EXACTS de l'offre (ex : "réseaux sociaux", "communication interne", "emailing", "écoute client", "travail en équipe", "rigueur", "organisation", "outils collaboratifs"). Ces mots doivent apparaître naturellement dans l'accroche, les expériences ET les compétences.
-2. REFORMULATION MAXIMALE : Chaque expérience doit être réécrite pour résonner avec l'offre. Cherche dans chaque poste ce qui peut se relier au marketing, à la communication, à la relation client, à l'organisation d'événements, à la gestion de données. Reformule sans inventer de poste ou d'employeur.
-3. COMPÉTENCES : La section compétences doit reprendre mot pour mot ou quasi mot pour mot les compétences listées dans l'offre, complétées par ce que le candidat possède réellement.
-4. STRUCTURE ATS-FRIENDLY (obligatoire) :
-   - Titres de section en majuscules : PROFIL, EXPÉRIENCES PROFESSIONNELLES, COMPÉTENCES, FORMATION, LANGUES
-   - Pas de tableau, pas de colonnes, pas d'icônes
-   - Bullet points simples avec tiret (-)
-   - Dates au format MM/AAAA
-   - Nom du poste en gras suivi de l'employeur et des dates sur la même ligne
-5. ACCROCHE : 3-4 phrases qui utilisent les mots-clés du poste et positionnent le candidat comme une évidence pour ce rôle.
-6. NE PAS inventer d'employeurs, de diplômes ou de certifications. Reformuler ce qui existe.
-
-Retourne uniquement le CV final, prêt à copier-coller.`,
-
-  summary: `Tu es un expert ATS et consultant en personal branding.
-
-Rédige une accroche professionnelle de 4-5 phrases, ultra-optimisée pour l'offre fournie.
-
-RÈGLES :
-- Commence par le profil du candidat en lien direct avec le poste
-- Intègre les mots-clés EXACTS de l'offre : reprends les termes utilisés par le recruteur
-- Mets en avant ce qui fait le pont entre le profil du candidat et les besoins du poste
-- Termine par une phrase de motivation orientée résultats
-- Ton : professionnel, direct, confiant — pas de formules creuses comme "je suis passionné"
-
-Retourne uniquement le texte de l'accroche, sans titre ni commentaire.`,
-
-  skills: `Tu es un expert ATS et consultant en recrutement.
-
-À partir du CV et de l'offre, génère la liste de compétences parfaite pour maximiser le score ATS.
-
-RÈGLES :
-- Colonne 1 : reprends MOT POUR MOT chaque compétence demandée dans l'offre, reformulée si besoin pour coller au profil
-- Colonne 2 : ajoute les compétences réelles du candidat qui complètent le profil
-- Pour chaque compétence, indique en une ligne comment elle se manifeste dans le parcours du candidat
-- Signale clairement les compétences à développer ou à mettre en avant en priorité
-
-Format de sortie :
-COMPÉTENCES CLÉS (mots-clés ATS)
-- [compétence] → [preuve dans le parcours]
-
-COMPÉTENCES À VALORISER EN ENTRETIEN
-- [compétence] → [comment la défendre]`,
-
-  cover: `Tu es un expert en rédaction de lettres de motivation optimisées ATS.
-
-Rédige une lettre de motivation en 4 paragraphes, calibrée pour l'offre fournie.
-
-STRUCTURE OBLIGATOIRE :
-§1 - Accroche : Pourquoi CE poste dans CETTE entreprise (utilise le nom de l'entreprise et des éléments spécifiques de l'offre)
-§2 - Ce que j'apporte : Relie 2-3 expériences concrètes du candidat aux missions du poste. Utilise les mots-clés de l'offre.
-§3 - Ce que je veux développer : Montre la motivation d'apprentissage, en lien avec les missions (alternance oblige)
-§4 - Conclusion : Appel à l'action, ton confiant
-
-RÈGLES :
-- Intègre les mots-clés EXACTS de l'offre (réseaux sociaux, communication interne, emailing, écoute client...)
-- Pas de formules génériques — chaque phrase doit être spécifique à ce poste
-- Longueur : 250-300 mots
-- Ton : professionnel mais humain, pas condescendant
-
-Retourne uniquement la lettre, sans commentaire.`,
-}
+const GROQ_MODEL   = import.meta.env.VITE_GROQ_MODEL   || 'llama-3.3-70b-versatile'
+const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY || ''
 
 const LOADING_PHRASES = [
   "Analyse de l'offre en cours…",
-  "Identification des mots-clés…",
+  "Extraction des mots-clés ATS…",
   "Adaptation de ton profil…",
-  "Peaufinage final…",
+  "Mise en page du CV…",
 ]
 
-const GROQ_MODEL   = import.meta.env.VITE_GROQ_MODEL   || 'llama-3.3-70b-versatile'
-const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY || ''
+// L'IA retourne du JSON structuré pour qu'on puisse faire un vrai rendu visuel
+const SYSTEM_PROMPT = `Tu es un expert ATS (Applicant Tracking System) et consultant en recrutement senior.
+
+Ta mission : analyser le CV et l'offre d'emploi, puis retourner un CV optimisé ATS en JSON UNIQUEMENT.
+
+RÈGLES STRICTES :
+1. Intègre les mots-clés EXACTS de l'offre dans le profil, les expériences et les compétences.
+2. Reformule chaque expérience pour résonner avec l'offre sans inventer d'employeur ni de poste.
+3. La section compétences reprend les termes exacts demandés dans l'offre.
+4. N'invente aucune certification, diplôme ou entreprise.
+
+Retourne UNIQUEMENT ce JSON (aucun texte avant ou après) :
+{
+  "prenom": "...",
+  "nom": "...",
+  "titre": "Titre du poste visé (reprend le titre de l'offre)",
+  "email": "...",
+  "telephone": "...",
+  "adresse": "...",
+  "linkedin": "...",
+  "profil": "Accroche 3-4 phrases avec mots-clés ATS du poste",
+  "experiences": [
+    {
+      "poste": "...",
+      "entreprise": "...",
+      "lieu": "...",
+      "debut": "MM/AAAA",
+      "fin": "MM/AAAA ou Présent",
+      "missions": ["mission 1 reformulée avec mots-clés", "mission 2", "mission 3"]
+    }
+  ],
+  "formations": [
+    {
+      "diplome": "...",
+      "etablissement": "...",
+      "annee": "AAAA ou AAAA-AAAA"
+    }
+  ],
+  "competences": ["compétence 1", "compétence 2", "..."],
+  "langues": [{"langue": "...", "niveau": "..."}],
+  "interets": ["..."]
+}`
 
 async function extractTextFromPDF(file) {
   const arrayBuffer = await file.arrayBuffer()
@@ -106,25 +72,184 @@ async function extractTextFromPDF(file) {
   return pages.join('\n')
 }
 
+// Composant rendu visuel du CV
+function CVPreview({ data }) {
+  const accent = '#2563EB'
+
+  return (
+    <div id="cv-preview" style={{
+      fontFamily: "'Inter', 'Segoe UI', sans-serif",
+      background: '#fff',
+      color: '#1a1a1a',
+      maxWidth: '794px',
+      margin: '0 auto',
+      padding: '48px 52px',
+      boxSizing: 'border-box',
+      fontSize: '13px',
+      lineHeight: '1.6',
+    }}>
+
+      {/* En-tête */}
+      <div style={{ marginBottom: '28px' }}>
+        <h1 style={{ fontSize: '26px', fontWeight: '700', margin: 0, color: '#0f172a', letterSpacing: '-0.5px' }}>
+          {data.prenom} <span style={{ color: accent }}>{data.nom}</span>
+        </h1>
+        <p style={{ fontSize: '14px', fontWeight: '500', color: accent, margin: '4px 0 12px', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+          {data.titre}
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', fontSize: '12px', color: '#475569' }}>
+          {data.email    && <span>✉ {data.email}</span>}
+          {data.telephone && <span>✆ {data.telephone}</span>}
+          {data.adresse  && <span>⌂ {data.adresse}</span>}
+          {data.linkedin && <span>in {data.linkedin}</span>}
+        </div>
+      </div>
+
+      {/* Ligne décorative */}
+      <div style={{ height: '3px', background: `linear-gradient(90deg, ${accent}, #93c5fd)`, borderRadius: '2px', marginBottom: '24px' }} />
+
+      {/* Profil */}
+      {data.profil && (
+        <Section title="PROFIL" accent={accent}>
+          <p style={{ margin: 0, color: '#334155' }}>{data.profil}</p>
+        </Section>
+      )}
+
+      {/* Expériences */}
+      {data.experiences?.length > 0 && (
+        <Section title="EXPÉRIENCES PROFESSIONNELLES" accent={accent}>
+          {data.experiences.map((exp, i) => (
+            <div key={i} style={{ marginBottom: i < data.experiences.length - 1 ? '16px' : 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px' }}>
+                <span style={{ fontWeight: '600', color: '#0f172a', fontSize: '13.5px' }}>{exp.poste}</span>
+                <span style={{ fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap' }}>{exp.debut} – {exp.fin}</span>
+              </div>
+              <p style={{ margin: '1px 0 6px', fontSize: '12px', color: accent, fontWeight: '500' }}>
+                {exp.entreprise}{exp.lieu ? ` · ${exp.lieu}` : ''}
+              </p>
+              <ul style={{ margin: 0, paddingLeft: '16px', color: '#334155' }}>
+                {exp.missions?.map((m, j) => (
+                  <li key={j} style={{ marginBottom: '2px' }}>{m}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </Section>
+      )}
+
+      {/* Compétences */}
+      {data.competences?.length > 0 && (
+        <Section title="COMPÉTENCES" accent={accent}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {data.competences.map((c, i) => (
+              <span key={i} style={{
+                background: '#eff6ff',
+                color: accent,
+                border: `1px solid #bfdbfe`,
+                borderRadius: '4px',
+                padding: '3px 10px',
+                fontSize: '12px',
+                fontWeight: '500',
+              }}>{c}</span>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {/* Formation */}
+      {data.formations?.length > 0 && (
+        <Section title="FORMATION" accent={accent}>
+          {data.formations.map((f, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: i < data.formations.length - 1 ? '8px' : 0 }}>
+              <div>
+                <span style={{ fontWeight: '600', color: '#0f172a' }}>{f.diplome}</span>
+                <span style={{ color: '#64748b' }}> · {f.etablissement}</span>
+              </div>
+              <span style={{ fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap' }}>{f.annee}</span>
+            </div>
+          ))}
+        </Section>
+      )}
+
+      {/* Langues & Intérêts */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
+        {data.langues?.length > 0 && (
+          <Section title="LANGUES" accent={accent}>
+            {data.langues.map((l, i) => (
+              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                <span style={{ fontWeight: '500' }}>{l.langue}</span>
+                <span style={{ color: '#64748b', fontSize: '12px' }}>{l.niveau}</span>
+              </div>
+            ))}
+          </Section>
+        )}
+        {data.interets?.length > 0 && (
+          <Section title="CENTRES D'INTÉRÊT" accent={accent}>
+            <p style={{ margin: 0, color: '#334155' }}>{data.interets.join(' · ')}</p>
+          </Section>
+        )}
+      </div>
+
+    </div>
+  )
+}
+
+function Section({ title, accent, children }) {
+  return (
+    <div style={{ marginBottom: '20px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+        <h2 style={{ margin: 0, fontSize: '11px', fontWeight: '700', letterSpacing: '0.1em', color: accent, textTransform: 'uppercase' }}>
+          {title}
+        </h2>
+        <div style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
+      </div>
+      {children}
+    </div>
+  )
+}
+
+// Export PDF via impression navigateur
+function exportPDF() {
+  const style = document.createElement('style')
+  style.id = 'print-style'
+  style.textContent = `
+    @media print {
+      body > * { display: none !important; }
+      #cv-print-wrapper { display: block !important; }
+      @page { margin: 0; size: A4; }
+    }
+  `
+  document.head.appendChild(style)
+
+  const preview = document.getElementById('cv-preview')
+  const wrapper = document.createElement('div')
+  wrapper.id = 'cv-print-wrapper'
+  wrapper.style.display = 'none'
+  wrapper.appendChild(preview.cloneNode(true))
+  document.body.appendChild(wrapper)
+
+  window.print()
+
+  setTimeout(() => {
+    document.head.removeChild(style)
+    document.body.removeChild(wrapper)
+  }, 1000)
+}
+
 export default function App() {
   const [cvText, setCvText]         = useState('')
   const [cvFileName, setCvFileName] = useState('')
   const [pdfLoading, setPdfLoading] = useState(false)
   const [dragging, setDragging]     = useState(false)
   const [job, setJob]               = useState('')
-  const [mode, setMode]             = useState('full')
-  const [result, setResult]         = useState('')
+  const [cvData, setCvData]         = useState(null)
   const [loading, setLoading]       = useState(false)
   const [loadingPhrase, setLoadingPhrase] = useState(LOADING_PHRASES[0])
-  const [copied, setCopied]         = useState(false)
   const [error, setError]           = useState('')
   const fileInputRef = useRef(null)
 
   async function handleFile(file) {
-    if (!file || file.type !== 'application/pdf') {
-      setError('Merci de sélectionner un fichier PDF.')
-      return
-    }
+    if (!file || file.type !== 'application/pdf') { setError('Merci de sélectionner un fichier PDF.'); return }
     setError('')
     setPdfLoading(true)
     setCvFileName(file.name)
@@ -150,6 +275,7 @@ export default function App() {
   function removePdf() {
     setCvText('')
     setCvFileName('')
+    setCvData(null)
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
@@ -160,7 +286,8 @@ export default function App() {
 
     setError('')
     setLoading(true)
-    setResult('')
+    setCvData(null)
+
     let phraseIdx = 0
     setLoadingPhrase(LOADING_PHRASES[0])
     const timer = setInterval(() => {
@@ -178,32 +305,33 @@ export default function App() {
         body: JSON.stringify({
           model: GROQ_MODEL,
           max_tokens: 2000,
+          temperature: 0.3,
           messages: [
-            { role: 'system', content: PROMPTS[mode] },
-            { role: 'user',   content: `CV DU CANDIDAT :\n${cvText}\n\n---\nOFFRE D'EMPLOI :\n${job}` },
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: `CV DU CANDIDAT :\n${cvText}\n\n---\nOFFRE D'EMPLOI :\n${job}` },
           ],
         }),
       })
+
       const data = await response.json()
       if (!response.ok) throw new Error(data?.error?.message || `Erreur Groq (${response.status})`)
-      setResult(data?.choices?.[0]?.message?.content || '')
+
+      const raw = data?.choices?.[0]?.message?.content || ''
+      // Nettoie les backticks markdown si présents
+      const clean = raw.replace(/```json|```/g, '').trim()
+      const parsed = JSON.parse(clean)
+      setCvData(parsed)
     } catch (err) {
-      setError(`Erreur : ${err.message}`)
+      if (err instanceof SyntaxError) {
+        setError("Erreur de parsing JSON — réessaie, le modèle a retourné un format inattendu.")
+      } else {
+        setError(`Erreur : ${err.message}`)
+      }
     } finally {
       clearInterval(timer)
       setLoading(false)
     }
   }
-
-  function copyResult() {
-    if (!result) return
-    navigator.clipboard.writeText(result).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    })
-  }
-
-  const currentMode = MODES.find(m => m.id === mode)
 
   return (
     <div className={styles.layout}>
@@ -211,136 +339,104 @@ export default function App() {
 
         <header className={styles.header}>
           <h1 className={styles.title}>CV Adapter <span className={styles.star}>✦</span></h1>
-          <p className={styles.subtitle}>
-            Uploade ton CV en PDF et colle l'offre — l'IA adapte ton profil en quelques secondes.
-          </p>
+          <p className={styles.subtitle}>Uploade ton CV PDF + colle l'offre → reçois un CV visuel optimisé ATS, prêt à télécharger.</p>
         </header>
 
-        <div className={styles.grid}>
-
-          {/* Zone upload PDF */}
-          <div className={styles.card}>
-            <div className={styles.cardLabel}>
-              <span className={`${styles.dot} ${styles.dotPurple}`} />
-              Ton CV (PDF)
-            </div>
-
-            {!cvFileName ? (
-              <div
-                className={`${styles.dropzone} ${dragging ? styles.dropzoneOver : ''}`}
-                onClick={() => fileInputRef.current?.click()}
-                onDragOver={e => { e.preventDefault(); setDragging(true) }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={onDrop}
-              >
-                <div className={styles.dropIcon}>
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                    <polyline points="14,2 14,8 20,8"/>
-                    <line x1="12" y1="18" x2="12" y2="12"/>
-                    <line x1="9" y1="15" x2="15" y2="15"/>
-                  </svg>
+        {!cvData && (
+          <>
+            <div className={styles.grid}>
+              {/* Upload PDF */}
+              <div className={styles.card}>
+                <div className={styles.cardLabel}>
+                  <span className={`${styles.dot} ${styles.dotPurple}`} />
+                  Ton CV (PDF)
                 </div>
-                <p className={styles.dropTitle}>Glisse ton PDF ici</p>
-                <p className={styles.dropSub}>ou clique pour sélectionner</p>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="application/pdf"
-                  style={{ display: 'none' }}
-                  onChange={e => handleFile(e.target.files[0])}
-                />
-              </div>
-            ) : (
-              <div className={styles.filePreview}>
-                {pdfLoading ? (
-                  <div className={styles.pdfLoading}>
-                    <span className={styles.spinner} />
-                    <span>Extraction du texte…</span>
-                  </div>
-                ) : (
-                  <>
-                    <div className={styles.fileInfo}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D85A30" strokeWidth="1.5" style={{flexShrink:0}}>
+                {!cvFileName ? (
+                  <div
+                    className={`${styles.dropzone} ${dragging ? styles.dropzoneOver : ''}`}
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={e => { e.preventDefault(); setDragging(true) }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={onDrop}
+                  >
+                    <div className={styles.dropIcon}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                         <polyline points="14,2 14,8 20,8"/>
+                        <line x1="12" y1="18" x2="12" y2="12"/>
+                        <line x1="9" y1="15" x2="15" y2="15"/>
                       </svg>
-                      <div>
-                        <p className={styles.fileName}>{cvFileName}</p>
-                        <p className={styles.fileOk}>✓ {cvText.length.toLocaleString()} caractères extraits</p>
-                      </div>
                     </div>
-                    <button className={styles.btnRemove} onClick={removePdf}>✕ Changer</button>
-                  </>
+                    <p className={styles.dropTitle}>Glisse ton PDF ici</p>
+                    <p className={styles.dropSub}>ou clique pour sélectionner</p>
+                    <input ref={fileInputRef} type="file" accept="application/pdf" style={{ display: 'none' }} onChange={e => handleFile(e.target.files[0])} />
+                  </div>
+                ) : (
+                  <div className={styles.filePreview}>
+                    {pdfLoading ? (
+                      <div className={styles.pdfLoading}><span className={styles.spinner} /><span>Extraction du texte…</span></div>
+                    ) : (
+                      <>
+                        <div className={styles.fileInfo}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D85A30" strokeWidth="1.5" style={{flexShrink:0}}>
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                            <polyline points="14,2 14,8 20,8"/>
+                          </svg>
+                          <div>
+                            <p className={styles.fileName}>{cvFileName}</p>
+                            <p className={styles.fileOk}>✓ {cvText.length.toLocaleString()} caractères extraits</p>
+                          </div>
+                        </div>
+                        <button className={styles.btnRemove} onClick={removePdf}>✕ Changer</button>
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* Textarea offre d'emploi */}
-          <div className={styles.card}>
-            <div className={styles.cardLabel}>
-              <span className={`${styles.dot} ${styles.dotTeal}`} />
-              Offre d'emploi
+              {/* Offre */}
+              <div className={styles.card}>
+                <div className={styles.cardLabel}>
+                  <span className={`${styles.dot} ${styles.dotTeal}`} />
+                  Offre d'emploi
+                </div>
+                <textarea className={styles.textarea} value={job} onChange={e => setJob(e.target.value)} placeholder="Colle ici le texte de l'annonce…" />
+              </div>
             </div>
-            <textarea
-              className={styles.textarea}
-              value={job}
-              onChange={e => setJob(e.target.value)}
-              placeholder="Colle ici le texte de l'annonce à laquelle tu veux postuler…"
-            />
-          </div>
-        </div>
 
-        <div className={styles.sectionLabel}>Ce que tu veux obtenir</div>
-        <div className={styles.chips}>
-          {MODES.map(m => (
-            <button
-              key={m.id}
-              className={`${styles.chip} ${mode === m.id ? styles.chipActive : ''}`}
-              onClick={() => setMode(m.id)}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+            <div className={styles.actions}>
+              <button className={styles.btnGenerate} onClick={generate} disabled={loading || pdfLoading || !cvText}>
+                <span>✦</span>
+                {loading ? 'Génération…' : 'Générer mon CV'}
+              </button>
+            </div>
 
-        <div className={styles.actions}>
-          <button
-            className={styles.btnGenerate}
-            onClick={generate}
-            disabled={loading || pdfLoading || !cvText}
-          >
-            <span>✦</span>
-            {loading ? 'Génération…' : 'Adapter mon profil'}
-          </button>
+            {error && <div className={styles.errorBanner}>{error}</div>}
 
-          {result && (
-            <button className={styles.btnCopy} onClick={copyResult}>
-              {copied ? '✓ Copié !' : 'Copier'}
-            </button>
-          )}
-        </div>
-
-        {error && <div className={styles.errorBanner}>{error}</div>}
-
-        {loading && (
-          <div className={styles.loadingBar}>
-            <span className={styles.spinner} />
-            <span>{loadingPhrase}</span>
-          </div>
+            {loading && (
+              <div className={styles.loadingBar}>
+                <span className={styles.spinner} />
+                <span>{loadingPhrase}</span>
+              </div>
+            )}
+          </>
         )}
 
-        {result && !loading && (
-          <div className={styles.resultCard}>
-            <div className={styles.resultHeader}>
-              <span className={styles.cardLabel}>
-                <span className={`${styles.dot} ${styles.dotPurple}`} />
-                Résultat
-              </span>
-              <span className={styles.badge}>{currentMode?.badge}</span>
+        {/* Résultat visuel */}
+        {cvData && (
+          <div>
+            <div className={styles.resultToolbar}>
+              <button className={styles.btnBack} onClick={() => setCvData(null)}>← Modifier</button>
+              <div className={styles.resultActions}>
+                <button className={styles.btnGenerate} onClick={exportPDF}>
+                  ↓ Télécharger en PDF
+                </button>
+              </div>
             </div>
-            <pre className={styles.resultContent}>{result}</pre>
+
+            <div className={styles.cvWrapper}>
+              <CVPreview data={cvData} />
+            </div>
           </div>
         )}
 
